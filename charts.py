@@ -8,11 +8,12 @@ RUST = "#B44927"
 
 def finish(fig, x, y="", height=360):
     fig.update_layout(
-        height=height, margin=dict(l=54, r=30, t=32, b=8), hovermode="x unified",
+        height=height, margin=dict(l=54, r=30, t=40, b=56), hovermode="x unified",
         paper_bgcolor="rgba(0,0,0,0)", plot_bgcolor="rgba(0,0,0,0)",
         font=dict(color=INK), xaxis_title=x, yaxis_title=y,
         legend=dict(orientation="h", y=1.02, yanchor="bottom", x=0),
     )
+    fig.update_xaxes(automargin=True, title_standoff=10)
     fig.update_yaxes(automargin=True, gridcolor="#DCE5EA", rangemode="tozero")
     return fig
 

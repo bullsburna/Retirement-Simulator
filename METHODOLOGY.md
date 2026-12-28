@@ -19,3 +19,17 @@ At the beginning of year t, add the scheduled nominal deposit to the previous ba
 Percentiles are computed across paths separately at each date. A path can move between percentile bands. The median line need not describe any single simulated investor.
 
 The model covers accumulation only. It omits taxes, fees and retirement withdrawals. Sampling more paths reduces Monte Carlo noise but cannot introduce market conditions absent from the history.
+
+## Long-run US proxies
+
+The source for `data/us_returns.csv` is Aswath Damodaran, NYU Stern, [Historical Returns on Stocks, Bonds and Bills](https://pages.stern.nyu.edu/~adamodar/New_Home_Page/datafile/histretSP.html), January 5, 2026 update. The snapshot uses the table's annual stock returns including dividends and annual 10-year US Treasury bond returns. The percentages are stored as decimals. The annual columns take precedence over rounded cumulative wealth figures. For example, the table reports 7.80% on Treasuries for 2025 while the cumulative figures imply about 8.29%. This observation enters nominal history only in the bundled version.
+
+SP500 represents a historical US large-cap stock series, including predecessor history. UST10 includes bond price changes as well as interest. A Treasury series differs from BND in maturity, credit exposure and portfolio composition. Neither series replicates ETF implementation costs. The app never appends these observations to ETF returns or invents proxies for VXUS, SCHD or VNQ.
+
+Inflation comes from the workbook's [FRED CPIAUCSL](https://fred.stlouisfed.org/series/CPIAUCSL) series. A calendar-year join limits inflation-adjusted samples to years with both return and inflation data. The model does not impute inflation outside that overlap. Changing the inflation toggle can change the sample used for nominal paths, so hold dates fixed for direct comparisons.
+
+## Import safeguards
+
+SQLite stores one decimal return per source, year and asset, with a separate inflation observation per year. A single transaction replaces the tables' contents. Duplicate years, gaps, nonfinite values and rates outside the supported range of greater than −100% through +300% abort the transaction. This range is an input sanity check for these datasets. It cannot detect every units error.
+
+The sample window filters observations before bootstrap sampling. A single-year sample or a block spanning the entire window offers only one possible path. Sampling a crisis period repeatedly is a sensitivity exercise, not a chronological backtest.

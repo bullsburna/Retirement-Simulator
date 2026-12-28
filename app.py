@@ -1,23 +1,20 @@
-from pathlib import Path
+import sqlite3
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
-from Sim import PortfolioConfig, load_market_inputs, simulate_portfolio
+from Sim import PortfolioConfig, simulate_portfolio
+from history_db import build_database, read_window
 
 
 st.set_page_config(page_title="Retirement Monte Carlo", layout="wide")
 st.title("Retirement Monte Carlo Simulator")
 
-DATA_PATH = Path("data") / "market_inputs.xlsx"
-
-@st.cache_data(show_spinner=False)
-def _load_market(path: Path):
-    return load_market_inputs(path)
-
-market = _load_market(DATA_PATH)
-returns_annual = market["returns_annual"]
-available_tickers = list(returns_annual.columns)
+try:
+    build_database()
+except (ValueError, OSError, sqlite3.Error) as exc:
+    st.error(f"Cannot load historical inputs. {exc}")
+    st.stop()
 
 with st.sidebar:
     st.header("Settings")
@@ -29,10 +26,34 @@ with st.sidebar:
     seed = st.number_input("Random seed (set -1 for random)", min_value=-1, value=42)
     use_inflation = st.checkbox("Show real (inflation-adjusted) results", value=True)
     st.markdown("---")
-    picked = st.multiselect("Assets", available_tickers, default=["VOO", "BND"])
+    st.subheader("Market history")
+    dataset = st.radio("Source", ["etf", "proxy"], format_func={
+        "etf": "ETF returns", "proxy": "Long-run US proxies"
+    }.get)
+    defaults = ["VOO", "BND"] if dataset == "etf" else ["SP500", "UST10"]
+    if dataset == "proxy":
+        st.caption("SP500 includes dividends. UST10 represents 10-year US Treasury returns. It differs from a broad bond fund like BND.")
+    try:
+        history = read_window(dataset, real=use_inflation)["returns_annual"].index
+    except ValueError as exc:
+        st.warning(f"{exc} Turn off inflation adjustment to use nominal data.")
+        st.stop()
+    bounds = (int(history.min()), int(history.max()))
+    if bounds[0] == bounds[1]:
+        start, end = bounds
+    else:
+        start, end = st.slider("Historical years (inclusive)", *bounds, value=bounds,
+                               key=f"window_{dataset}_{use_inflation}")
+    market = read_window(dataset, start, end, real=use_inflation)
+    available_tickers = list(market["returns_annual"].columns)
+    sample_size = len(market["returns_annual"])
+    st.caption(f"{sample_size} historical years available for sampling.")
+    if sampling == "block" and sample_size <= block_size:
+        st.warning("Choose more years than the block size for varied paths.")
+    picked = st.multiselect("Assets", available_tickers, default=defaults, key=dataset)
     weights_inputs = {}
     for t in picked:
-        default = 0.5 if t in ["VOO", "BND"] else 0.0
+        default = 0.5 if t in defaults else 0.0
         weights_inputs[t] = st.number_input(f"Weight for {t}", min_value=0.0, value=default, step=0.05)
 
 if len(weights_inputs) == 0:
@@ -76,7 +97,7 @@ if run:
         st.stop()
 
     history = res["history_years"]
-    st.caption(f"Historical sample ({len(history)} years) · " + ", ".join(map(str, history)))
+    st.caption(f"Historical sample · {history[0]}–{history[-1]} · {len(history)} years")
     st.caption("Deposits occur at the start of each year. Shaded bands cover the middle 50% and 90% of simulated balances at each year.")
 
     def fan_chart(df: pd.DataFrame, title: str):

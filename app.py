@@ -1,5 +1,4 @@
 from pathlib import Path
-import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
@@ -27,7 +26,7 @@ with st.sidebar:
     initial_balance = st.number_input("Initial balance ($)", min_value=0.0, value=0.0, step=1000.0, format="%.2f")
     sampling = st.selectbox("Return sampling", ["iid", "block"], index=0)
     block_size = st.slider("Block size (years)", min_value=2, max_value=10, value=3)
-    seed = st.number_input("Random seed (set -1 for random)", value=42)
+    seed = st.number_input("Random seed (set -1 for random)", min_value=-1, value=42)
     use_inflation = st.checkbox("Show real (inflation-adjusted) results", value=True)
     st.markdown("---")
     picked = st.multiselect("Assets", available_tickers, default=["VOO", "BND"])
@@ -49,8 +48,8 @@ default_contrib = [5000.0] * min(years, 5) + [10000.0] * max(0, years - 5)
 contrib_df = pd.DataFrame({"year_idx": default_years, "contribution": default_contrib[:years]})
 edited = st.data_editor(
     contrib_df,
-    num_rows="dynamic",
-    use_container_width=True,
+    num_rows="fixed",
+    width="stretch",
     hide_index=True,
     column_config={
         "year_idx": st.column_config.NumberColumn("Year (0-based)", step=1, disabled=True),
@@ -70,12 +69,15 @@ if run:
         block_size=int(block_size),
         seed=(None if int(seed) == -1 else int(seed)),
     )
-    res = simulate_portfolio(
-        market=market,
-        cfg=cfg,
-        contributions_by_year=contributions_series,
-        use_inflation=use_inflation,
-    )
+    try:
+        res = simulate_portfolio(market, cfg, contributions_series, use_inflation)
+    except ValueError as exc:
+        st.error(str(exc))
+        st.stop()
+
+    history = res["history_years"]
+    st.caption(f"Historical sample ({len(history)} years) · " + ", ".join(map(str, history)))
+    st.caption("Deposits occur at the start of each year. Shaded bands cover the middle 50% and 90% of simulated balances at each year.")
 
     def fan_chart(df: pd.DataFrame, title: str):
         x = df.index
@@ -97,9 +99,9 @@ if run:
         return fig
 
     col1, col2 = st.columns(2)
-    col1.plotly_chart(fan_chart(res["percentiles_nominal"], "Nominal Portfolio Value (Percentiles)"), use_container_width=True)
+    col1.plotly_chart(fan_chart(res["percentiles_nominal"], "Nominal Portfolio Value (Percentiles)"), width="stretch")
     if res["percentiles_real"] is not None:
-        col2.plotly_chart(fan_chart(res["percentiles_real"], "Real (Inflation-Adjusted) Portfolio Value (Percentiles)"), use_container_width=True)
+        col2.plotly_chart(fan_chart(res["percentiles_real"], "Real (Inflation-Adjusted) Portfolio Value (Percentiles)"), width="stretch")
     else:
         col2.info("Inflation adjustment is off or CPI data missing.")
 

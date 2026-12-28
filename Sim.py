@@ -1,7 +1,7 @@
 from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, Optional, Sequence
+from typing import Dict, Optional
 
 import numpy as np
 import pandas as pd
@@ -9,6 +9,7 @@ import pandas as pd
 
 @dataclass
 class PortfolioConfig:
+    """Annual simulation settings. Weights are relative and long-only."""
     weights: Dict[str, float]
     years: int
     n_sims: int = 10000
@@ -19,45 +20,59 @@ class PortfolioConfig:
 
 
 def load_market_inputs(xlsx_path: str | Path) -> dict:
-    wb = pd.ExcelFile(xlsx_path)
-    out = {"returns_annual": pd.read_excel(wb, "Returns_Annual", index_col=0)}
-    try:
-        cpi_annual = pd.read_excel(wb, "CPI_Annual", index_col=0)
-        out["inflation_annual"] = cpi_annual["inflation_yoy"].dropna()
-    except ValueError:
-        out["inflation_annual"] = None
-    return out
+    """Read annual data, checking coverage against monthly sheets when available."""
+    with pd.ExcelFile(xlsx_path) as wb:
+        def annual(sheet, monthly):
+            frame = wb.parse(sheet, index_col=0)
+            if monthly in wb.sheet_names:
+                data = wb.parse(monthly, index_col=0)
+                months = pd.DatetimeIndex(data.index).to_period("M")
+                counts = pd.Series(months).groupby(months.year).nunique()
+                # A year-end resample can label a partial year as December 31.
+                complete = counts.index[counts == 12]
+                frame = frame.loc[frame.index.isin(complete)]
+            return frame
 
-
-def _normalize_weights(w: Dict[str, float]) -> pd.Series:
-    s = pd.Series(w, dtype=float)
-    total = s.sum()
-    if total <= 0:
-        raise ValueError("Weights must sum to a positive number.")
-    return s / total
+        returns = annual("Returns_Annual", "Returns_Monthly")
+        inflation = None
+        if "CPI_Annual" in wb.sheet_names:
+            inflation = annual("CPI_Annual", "CPI_Monthly")["inflation_yoy"].dropna()
+    return {"returns_annual": returns, "inflation_annual": inflation}
 
 
 def _portfolio_returns(returns_df: pd.DataFrame, weights: Dict[str, float]) -> pd.Series:
-    w = _normalize_weights(weights)
-    missing = [k for k in w.index if k not in returns_df.columns]
-    if missing:
-        raise ValueError(f"Tickers missing: {missing}")
-    port = (returns_df[w.index] * w).sum(axis=1).dropna()
-    port.name = "portfolio_return"
-    return port
+    """Rebalance to target weights annually and exclude incomplete observations."""
+    w = pd.Series(weights, dtype=float)
+    if not np.isfinite(w).all() or (w < 0).any() or w.sum() <= 0:
+        raise ValueError("Use finite, nonnegative weights with a positive total.")
+    w = w[w > 0]
+    missing = w.index.difference(returns_df.columns)
+    if len(missing):
+        raise ValueError(f"Tickers missing: {list(missing)}")
+    # Dropping before summation prevents missing returns from acting like cash.
+    assets = returns_df[w.index].dropna().sort_index()
+    if not assets.index.is_unique or not np.isfinite(assets.values).all():
+        raise ValueError("Expected unique years and finite returns.")
+    return assets @ (w / w.sum())
 
 
-def _sample_iid(series: Sequence[float], n: int) -> np.ndarray:
-    return np.random.choice(np.asarray(series), size=n, replace=True)
-
-
-def _sample_block(series: Sequence[float], years: int, block_size: int) -> np.ndarray:
-    vals = np.asarray(series)
-    blocks = []
-    while sum(len(b) for b in blocks) < years:
-        start = np.random.randint(0, len(vals) - block_size + 1)
-        blocks.append(vals[start:start + block_size])
-    return np.concatenate(blocks)[:years]
+def _draw_years(years, cfg, rng):
+    """Yield one vector of historical row positions per simulated year."""
+    if cfg.sampling not in ("iid", "block"):
+        raise ValueError("Choose iid or block sampling.")
+    size = cfg.block_size if cfg.sampling == "block" else 1
+    if not 1 <= size <= len(years):
+        raise ValueError("Block length must be between one and the history length.")
+    # A gap in the data must never become a pair of consecutive years.
+    starts = np.flatnonzero(years[size - 1:] - years[:len(years) - size + 1] == size - 1)
+    if not len(starts):
+        raise ValueError("No complete block available. Choose a shorter block.")
+    for t in range(cfg.years):
+        offset = t % size
+        if offset == 0:
+            # Each column keeps its own starting year until its block ends.
+            first = rng.choice(starts, size=cfg.n_sims)
+        yield first + offset
 
 
 def simulate_portfolio(
@@ -66,53 +81,58 @@ def simulate_portfolio(
     contributions_by_year: Optional[pd.Series] = None,
     use_inflation: bool = True,
 ) -> dict:
-    if cfg.seed is not None:
-        np.random.seed(cfg.seed)
-    annual_rets = market["returns_annual"]
-    port = _portfolio_returns(annual_rets, cfg.weights).values
-    if cfg.sampling == "iid":
-        draw_returns = lambda n_years: _sample_iid(port, n_years)
-    elif cfg.sampling == "block":
-        draw_returns = lambda n_years: _sample_block(port, n_years, cfg.block_size)
-    else:
-        raise ValueError("sampling must be 'iid' or 'block'")
-    infl_series = market.get("inflation_annual") if use_inflation else None
-    if infl_series is not None and len(infl_series) > 0:
-        infl_vals = infl_series.dropna().values
-        draw_infl = lambda n_years: _sample_iid(infl_vals, n_years)
-    else:
-        draw_infl = None
+    """Simulate annual balances with years in rows and independent paths in columns.
+
+    Inputs use integer calendar years and decimal rates. Contributions use
+    zero-based simulation years. Row zero holds the initial balance.
+    """
     Y, N = cfg.years, cfg.n_sims
-    nominal = np.zeros((Y + 1, N), dtype=float)
-    nominal[0, :] = cfg.initial_balance
-    real = np.zeros_like(nominal) if draw_infl is not None else None
-    if real is not None:
-        real[0, :] = cfg.initial_balance
-    if contributions_by_year is None:
-        contributions_by_year = pd.Series(0.0, index=range(Y))
-    else:
-        contributions_by_year = contributions_by_year.reindex(range(Y)).fillna(0.0)
-    if draw_infl is not None:
-        cum_deflator = np.ones(N, dtype=float)
-    for t in range(1, Y + 1):
-        contrib = float(contributions_by_year.iloc[t - 1])
-        r_year = draw_returns(N)
-        nominal[t, :] = (nominal[t - 1, :] + contrib) * (1.0 + r_year)
-        if draw_infl is not None:
-            inf = draw_infl(N)
-            cum_deflator = cum_deflator / (1.0 + inf)
-            real[t, :] = nominal[t, :] * cum_deflator
-    def pct_df(arr: np.ndarray) -> pd.DataFrame:
-        idx = pd.RangeIndex(0, Y + 1, name="Year")
-        p = np.percentile(arr, [5, 25, 50, 75, 95], axis=1)
-        return pd.DataFrame({"p5": p[0], "p25": p[1], "p50": p[2], "p75": p[3], "p95": p[4]}, index=idx)
-    out = {
+    if Y < 1 or N < 1:
+        raise ValueError("Years and number of simulations must be positive.")
+    portfolio = _portfolio_returns(market["returns_annual"], cfg.weights)
+    inflation = market.get("inflation_annual") if use_inflation else None
+    rates = None
+    if inflation is not None and not inflation.empty:
+        inflation = inflation.reindex(portfolio.index).dropna()
+        if not np.isfinite(inflation).all() or (inflation <= -1).any():
+            raise ValueError("Inflation must be finite and above -100%.")
+        portfolio = portfolio.loc[inflation.index]
+        rates = inflation.to_numpy()
+    if portfolio.empty:
+        raise ValueError("No complete historical years for these inputs.")
+    returns = portfolio.to_numpy()
+    years = portfolio.index.to_numpy()
+    rng = np.random.default_rng(cfg.seed)
+    contributions = pd.Series(dtype=float) if contributions_by_year is None else contributions_by_year
+    deposits = contributions.reindex(range(Y)).fillna(0).to_numpy(dtype=float)
+    nominal = np.empty((Y + 1, N))
+    nominal[0] = cfg.initial_balance
+    real = None
+    if rates is not None:
+        real = np.empty_like(nominal)
+        real[0] = nominal[0]
+        price_index = np.ones(N)
+
+    for t, rows in enumerate(_draw_years(years, cfg, rng)):
+        # Beginning-of-year deposits earn the entire year's return.
+        nominal[t + 1] = (nominal[t] + deposits[t]) * (1 + returns[rows])
+        if real is not None:
+            # Use the same historical year for both sides of the real return.
+            price_index *= 1 + rates[rows]
+            real[t + 1] = nominal[t + 1] / price_index
+
+    def percentiles(paths):
+        levels = [5, 25, 50, 75, 95]
+        return pd.DataFrame(
+            np.percentile(paths, levels, axis=1).T,
+            index=pd.RangeIndex(Y + 1, name="Year"),
+            columns=[f"p{level}" for level in levels],
+        )
+
+    return {
         "nominal_paths": nominal,
-        "percentiles_nominal": pct_df(nominal),
-        "real_paths": None,
-        "percentiles_real": None,
+        "percentiles_nominal": percentiles(nominal),
+        "real_paths": real,
+        "percentiles_real": percentiles(real) if real is not None else None,
+        "history_years": years.tolist(),
     }
-    if real is not None:
-        out["real_paths"] = real
-        out["percentiles_real"] = pct_df(real)
-    return out

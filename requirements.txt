@@ -1,6 +1,9 @@
 yfinance
 fredapi
-pandas
+pandas>=2.2
 numpy
 xlsxwriter
 python-dateutil
+streamlit>=1.51
+plotly
+openpyxl>=3.1.0

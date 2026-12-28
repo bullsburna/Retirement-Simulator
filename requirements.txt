@@ -1,5 +1,4 @@
 -r requirements-app.txt
-yfinance
 fredapi
 xlsxwriter
 python-dateutil

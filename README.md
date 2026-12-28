@@ -1,6 +1,8 @@
 # Retirement Simulator
 
 Study retirement cash flows, compare savings and spending plans, and check forecasts against historical returns. The app runs locally with the bundled snapshots.
+**Advanced mode** adds five account types, fund selection, tax estimates, life events and paired withdrawal comparisons. See the [walkthrough and assumptions](ADVANCED.md). The examples below describe Simple mode.
+
 
 | Dashboard view | What to try |
 | --- | --- |

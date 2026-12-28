@@ -13,7 +13,7 @@ Run these commands from the repository root on a Docker host.
 ```sh
 docker build -t retirement-lab:review .
 docker run --rm --name retirement-lab -d -p 127.0.0.1:8501:8501 retirement-lab:review
-curl --fail --retry 15 --retry-connrefused --retry-delay 2 http://127.0.0.1:8501/_stcore/health
+curl --fail --retry 15 --retry-all-errors --retry-delay 2 --max-time 5 http://127.0.0.1:8501/_stcore/health
 docker logs retirement-lab
 ```
 

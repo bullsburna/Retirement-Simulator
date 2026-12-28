@@ -11,3 +11,7 @@
 data/*
 !data/market_inputs.xlsx
 !data/us_returns.csv
+
+!advanced/
+!advanced/*.py
+!data/fund_history.csv

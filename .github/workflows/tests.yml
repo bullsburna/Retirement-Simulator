@@ -26,6 +26,9 @@ jobs:
           from streamlit.testing.v1 import AppTest
           app = AppTest.from_file('/app/app.py', default_timeout=45).run()
           assert not app.exception and len(app.metric) == 3, app.exception
+          app.toggle[0].set_value(True).run()
+          app.button(key='run_advanced').click().run()
+          assert not app.exception and not app.error and len(app.metric) == 3, app.error
           "
       - name: Verify server startup
         run: |

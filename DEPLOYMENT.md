@@ -30,3 +30,5 @@ For a private deployment, use the same image on a host that supports port 8501 a
 ## Performance check
 
 Run `python benchmark.py`. It compares 50,000 paths over 35 saving and 30 spending years and checks every displayed percentile and funding rate for equality. On the development machine, peak traced allocations were 53.4 MiB with both path matrices versus 3.0 MiB without them. This measures the engine through tracemalloc and excludes process overhead, the dashboard and database loading. Times and memory vary by environment.
+
+For Advanced mode, include the advanced package and data/fund_history.csv. Run the default comparison and check all three exports. Only optional symbol lookup requires outbound Yahoo Finance access. Review provider terms and data permissions before public use.

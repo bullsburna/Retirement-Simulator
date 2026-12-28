@@ -3,8 +3,9 @@ WORKDIR /app
 COPY requirements-app.txt .
 RUN pip install --no-cache-dir -r requirements-app.txt && useradd --create-home simulator
 COPY Sim.py app.py charts.py history_db.py analysis_tools.py ./
+COPY advanced/ ./advanced/
 COPY .streamlit/config.toml .streamlit/config.toml
-COPY --chown=simulator:simulator data/market_inputs.xlsx data/us_returns.csv ./data/
+COPY --chown=simulator:simulator data/market_inputs.xlsx data/us_returns.csv data/fund_history.csv ./data/
 RUN chown simulator:simulator data
 USER simulator
 EXPOSE 8501

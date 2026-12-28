@@ -30,6 +30,12 @@ except (ValueError, OSError, sqlite3.Error) as exc:
     st.error(f"Cannot load historical inputs. {exc}")
     st.stop()
 
+if st.sidebar.toggle("Advanced mode", key="advanced_mode",
+                     help="Plan across five account types, taxes and life events."):
+    from advanced.dashboard import show
+    show()
+    st.stop()
+
 with st.sidebar:
     st.header("Your plan")
     years = st.number_input("Years until retirement", min_value=0, max_value=80, value=35)

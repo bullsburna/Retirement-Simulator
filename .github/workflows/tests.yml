@@ -14,3 +14,21 @@ jobs:
           cache: pip
       - run: python -m pip install -r requirements.txt
       - run: python -m unittest discover -s tests -v
+  container:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and exercise packaged dashboard
+        run: |
+          docker build -t retirement-lab .
+          docker run --rm retirement-lab python -c "
+          from streamlit.testing.v1 import AppTest
+          app = AppTest.from_file('/app/app.py', default_timeout=45).run()
+          assert not app.exception and len(app.metric) == 3, app.exception
+          "
+      - name: Verify server startup
+        run: |
+          docker run -d --name lab -p 127.0.0.1:8501:8501 retirement-lab
+          trap 'docker logs lab; docker rm -f lab' EXIT
+          curl --fail --retry 15 --retry-connrefused --retry-delay 2 http://127.0.0.1:8501/_stcore/health

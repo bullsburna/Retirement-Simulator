@@ -27,3 +27,39 @@ These example results use the bundled 2012–2024 sample and NumPy 2.3.5. The di
 ## Tests
 
 Run `python -m unittest discover -s tests -v` from the repository root. Engine tests use synthetic returns and an in-memory spreadsheet. A dashboard test runs both sampling modes with the bundled workbook.
+
+## Explore a longer market history
+
+Choose **Long-run US proxies** in the sidebar. Select a historical range and click **Run Simulation**. The inclusive range controls the pool of years the model samples. It does not change the number of years you simulate.
+
+| Source | Nominal returns | With inflation | Holdings |
+| --- | --- | --- | --- |
+| ETF workbook | 2012–2024 | 2012–2024 | VOO, BND, VXUS, VNQ, SCHD |
+| US proxies | 1928–2025 | 1948–2024 | SP500 and UST10 |
+
+These dates describe the bundled files. Turn off inflation adjustment to include the Great Depression. The longer history uses separate benchmarks, so switching sources changes the investments as well as the sample. To isolate the effect of sample length, keep the same proxies and vary only the dates.
+
+With the contribution and simulation defaults above, split equally between SP500 and UST10, the median real ending balance under independent sampling was $627,479 for 2012–2024 and $542,075 for 1948–2024. With three-year blocks the corresponding medians were $531,354 and $541,149. Sampling assumptions affect even the direction of the comparison.
+
+## Local data pipeline
+
+The app builds `data/history.sqlite3` on first launch. The directory must be writable. A fingerprint of the inputs avoids repeated Excel parsing. To rebuild after replacing an input, restart the dashboard or run the first command below. The optional second command contacts NYU and updates the proxy CSV.
+
+```sh
+python history_db.py
+python history_db.py --refresh-nyu
+```
+
+The database stores asset returns and inflation separately. Try this query in SQLite to inspect years when both US proxies lost value.
+
+```sql
+SELECT year, ROUND(100 * MIN(rate), 2) AS worse_pct,
+       ROUND(100 * MAX(rate), 2) AS better_pct
+FROM asset_returns
+WHERE dataset = 'proxy'
+GROUP BY year
+HAVING COUNT(*) = 2 AND MAX(rate) < 0
+ORDER BY year;
+```
+
+See [data sources and limitations](METHODOLOGY.md#long-run-us-proxies) before comparing results.

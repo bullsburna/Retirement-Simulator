@@ -1,0 +1,13 @@
+*
+!requirements-app.txt
+!app.py
+!Sim.py
+!charts.py
+!analysis_tools.py
+!history_db.py
+!.streamlit/
+!.streamlit/config.toml
+!data/
+data/*
+!data/market_inputs.xlsx
+!data/us_returns.csv

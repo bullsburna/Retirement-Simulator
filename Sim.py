@@ -1,5 +1,5 @@
 from __future__ import annotations
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Dict, Optional
 
@@ -75,64 +75,115 @@ def _draw_years(years, cfg, rng):
         yield first + offset
 
 
-def simulate_portfolio(
-    market: dict,
-    cfg: PortfolioConfig,
-    contributions_by_year: Optional[pd.Series] = None,
-    use_inflation: bool = True,
-) -> dict:
-    """Simulate annual balances with years in rows and independent paths in columns.
+@dataclass(frozen=True)
+class Spending:
+    """Annual budget in starting-year dollars, or fixed dollars without CPI."""
+    years: int = 0
+    annual: float = 0.0
 
-    Inputs use integer calendar years and decimal rates. Contributions use
-    zero-based simulation years. Row zero holds the initial balance.
-    """
-    Y, N = cfg.years, cfg.n_sims
-    if Y < 1 or N < 1:
-        raise ValueError("Years and number of simulations must be positive.")
-    portfolio = _portfolio_returns(market["returns_annual"], cfg.weights)
+
+def aligned_history(market, weights, use_inflation):
+    """Use identical calendar years for portfolio growth and purchasing power."""
+    portfolio = _portfolio_returns(market["returns_annual"], weights)
+    if (portfolio < -1).any():
+        raise ValueError("Annual portfolio loss cannot exceed 100%.")
     inflation = market.get("inflation_annual") if use_inflation else None
-    rates = None
     if inflation is not None and not inflation.empty:
         inflation = inflation.reindex(portfolio.index).dropna()
         if not np.isfinite(inflation).all() or (inflation <= -1).any():
             raise ValueError("Inflation must be finite and above -100%.")
         portfolio = portfolio.loc[inflation.index]
-        rates = inflation.to_numpy()
+    else:
+        inflation = None
     if portfolio.empty:
         raise ValueError("No complete historical years for these inputs.")
+    return portfolio, inflation
+
+
+LEVELS = [5, 25, 50, 75, 95]
+
+
+def simulate_portfolio(
+    market: dict,
+    cfg: PortfolioConfig,
+    contributions_by_year: Optional[pd.Series] = None,
+    use_inflation: bool = True,
+    *,
+    spending: Spending = Spending(),
+    keep_paths: bool = True,
+    endpoints_only: bool = False,
+) -> dict:
+    """Simulate accumulation followed by withdrawals on uninterrupted market paths.
+
+    Year zero holds the initial balance. Row cfg.years is the retirement boundary,
+    immediately before the first withdrawal. Disable path retention for dashboards.
+    """
+    total = cfg.years + spending.years
+    if cfg.years < 0 or spending.years < 0 or total < 1 or cfg.n_sims < 1:
+        raise ValueError("Provide at least one year and one simulation.")
+    if spending.years == 0 and spending.annual:
+        raise ValueError("A withdrawal requires retirement years.")
+    cash = np.array([cfg.initial_balance, spending.annual])
+    if not np.isfinite(cash).all() or (cash < 0).any():
+        raise ValueError("Balances and spending must be finite and nonnegative.")
+    portfolio, inflation = aligned_history(market, cfg.weights, use_inflation)
+    rates = None if inflation is None else inflation.to_numpy()
     returns = portfolio.to_numpy()
     years = portfolio.index.to_numpy()
+    schedule = pd.Series(dtype=float) if contributions_by_year is None else contributions_by_year
+    deposits = schedule.reindex(range(cfg.years), fill_value=0).to_numpy(dtype=float)
+    if not np.isfinite(deposits).all() or (deposits < 0).any():
+        raise ValueError("Deposits must be finite and nonnegative.")
+
+    n = cfg.n_sims
+    balance = np.full(n, cfg.initial_balance, dtype=float)
+    prices = np.ones(n)
+    missed = np.zeros(n, dtype=np.int32)
+    nominal = np.empty((total + 1, n)) if keep_paths else None
+    real = np.empty_like(nominal) if keep_paths and rates is not None else None
+    nominal_q, real_q, funded = {}, {}, {}
+
+    def record(t):
+        if keep_paths:
+            nominal[t] = balance
+            if real is not None:
+                real[t] = balance / prices
+        if t >= cfg.years:
+            funded[t - cfg.years] = float(np.mean(missed == 0))
+        if endpoints_only and t not in (cfg.years, total):
+            return
+        nominal_q[t] = np.percentile(balance, LEVELS)
+        if rates is not None:
+            real_q[t] = np.percentile(balance / prices, LEVELS)
+
+    record(0)
     rng = np.random.default_rng(cfg.seed)
-    contributions = pd.Series(dtype=float) if contributions_by_year is None else contributions_by_year
-    deposits = contributions.reindex(range(Y)).fillna(0).to_numpy(dtype=float)
-    nominal = np.empty((Y + 1, N))
-    nominal[0] = cfg.initial_balance
-    real = None
-    if rates is not None:
-        real = np.empty_like(nominal)
-        real[0] = nominal[0]
-        price_index = np.ones(N)
+    draws = _draw_years(years, replace(cfg, years=total), rng)
+    for t, rows in enumerate(draws):
+        if t < cfg.years:
+            balance += deposits[t]
+        else:
+            # Today's payment uses prices through the previous year only.
+            due = spending.annual * prices
+            short = (balance < due) & ~np.isclose(balance, due, rtol=1e-12, atol=1e-9)
+            missed[(missed == 0) & short] = t - cfg.years + 1
+            np.maximum(balance - due, 0, out=balance)
+        balance *= 1 + returns[rows]
+        if rates is not None:
+            prices *= 1 + rates[rows]
+        record(t + 1)
 
-    for t, rows in enumerate(_draw_years(years, cfg, rng)):
-        # Beginning-of-year deposits earn the entire year's return.
-        nominal[t + 1] = (nominal[t] + deposits[t]) * (1 + returns[rows])
-        if real is not None:
-            # Use the same historical year for both sides of the real return.
-            price_index *= 1 + rates[rows]
-            real[t + 1] = nominal[t + 1] / price_index
-
-    def percentiles(paths):
-        levels = [5, 25, 50, 75, 95]
-        return pd.DataFrame(
-            np.percentile(paths, levels, axis=1).T,
-            index=pd.RangeIndex(Y + 1, name="Year"),
-            columns=[f"p{level}" for level in levels],
-        )
+    def table(values):
+        frame = pd.DataFrame.from_dict(values, orient="index", columns=[f"p{x}" for x in LEVELS])
+        return frame.rename_axis("Year")
 
     return {
         "nominal_paths": nominal,
-        "percentiles_nominal": percentiles(nominal),
+        "percentiles_nominal": table(nominal_q),
         "real_paths": real,
-        "percentiles_real": percentiles(real) if real is not None else None,
+        "percentiles_real": table(real_q) if real_q else None,
         "history_years": years.tolist(),
+        "funded": pd.Series(funded, name="fully_funded").rename_axis("retirement_year"),
+        "first_shortfall": missed,
+        "success": funded[spending.years] if spending.years else None,
     }

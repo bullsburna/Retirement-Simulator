@@ -1,10 +1,21 @@
 # Retirement Simulator
 
-Explore how a contribution schedule and portfolio mix affect the range of balances at retirement. The Streamlit dashboard compares nominal dollars with purchasing power and exports annual percentiles as CSV.
+Study retirement cash flows, compare savings and spending plans, and check forecasts against historical returns. The app runs locally with the bundled snapshots.
+
+| Dashboard view | What to try |
+| --- | --- |
+| Projection | Choose a portfolio and edit nominal deposits. Switch between nominal and starting-year balances. The funding curve tracks how many paths still cover every payment. |
+| Compare plans | Select a percentage change, then run five paired scenarios. The changes in funding rate are percentage points. |
+| Backtest | Select long-run US proxies, choose a horizon and run the expanding-window test. Download annual forecasts and outcomes. |
+| Data & exports | Inspect yearly balance percentiles and download CSV files. Year zero is the initial balance. |
+
+The default demo saves for 35 years, then spends $25,000 per year for 30 years in starting-year dollars. With inflation off, spending remains fixed in nominal dollars. Set spending years to zero for accumulation only or saving years to zero for immediate retirement. Results update on input changes. Seed −1 enables new draws on request. The displayed seed replays a run with the same inputs and data.
+
+See [model assumptions and validation](METHODOLOGY.md) and [installation, container checks and performance](DEPLOYMENT.md).
 
 ## Run locally
 
-From the repository root, use Python 3.11 or 3.12 in a virtual environment.
+From the repository root, use Python 3.12 in a virtual environment.
 
 ```sh
 python -m pip install -r requirements.txt
@@ -26,7 +37,7 @@ These example results use the bundled 2012–2024 sample and NumPy 2.3.5. The di
 
 ## Tests
 
-Run `python -m unittest discover -s tests -v` from the repository root. Engine tests use synthetic returns and an in-memory spreadsheet. A dashboard test runs both sampling modes with the bundled workbook.
+Run `python -m unittest discover -s tests -v` from the repository root. Engine tests use synthetic returns and an in-memory spreadsheet. Dashboard tests exercise both sampling modes, immediate retirement, scenario comparisons, backtesting and stale-result invalidation. Run `python benchmark.py` to compare memory use.
 
 ## Explore a longer market history
 
